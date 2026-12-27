@@ -1538,6 +1538,11 @@ static void survival_log_changes(const World *w) {
     }
 }
 
+const char *state_bonus_title(int bonusId) {
+    if (bonusId >= 0 && bonusId < g_nsbon && g_sbon[bonusId].valid && g_sbon[bonusId].title[0]) return g_sbon[bonusId].title;
+    return "";
+}
+
 static void read_projectiles(World *w, uintptr_t list) {
     uintptr_t ol[256]; int n = read_list(list, ol, 256);
     uint8_t hb[64], sb[512];
@@ -1763,7 +1768,7 @@ int state_read(World *w) {
                 p->starBtn = O.ps_starBtn >= 0 && O.ps_starBtn < comp ? e[O.ps_starBtn] : -1;
                 p->starYB = O.ps_starYB >= 0 && O.ps_starYB < comp ? e[O.ps_starYB] : -1;
                 for (int k = 0; k < 5; k++) p->alt[k] = O.ps_alt[k] >= 0 && O.ps_alt[k] < comp ? (e[O.ps_alt[k]] ? 1 : 0) : -1;   /* v1.1 stage 4 */
-                p->nBonuses = 0; p->bonusTotal = -1;
+                p->nBonuses = 0; p->bonusTotal = -1; p->hasBloodthirst = 0;
                 if (w->survActive && OFF_ps_bonuses >= 0 && OFF_ps_bonuses + 8 <= comp) {
                     uintptr_t barr = g64(e, OFF_ps_bonuses);
                     if (!barr) {
@@ -1773,8 +1778,13 @@ int state_read(World *w) {
                         if (bee && rd(bee, &bcomp, 2) && bcomp == 4 && rd(barr + 8, &bn, 4) && bn >= 0 && bn <= 256) {
                             p->bonusTotal = bn;
                             int m = bn < 64 ? bn : 64;
-                            if (m > 0 && rd(barr + 16, p->bonuses, (size_t)m * 4)) p->nBonuses = m;
-                            else if (m > 0) p->bonusTotal = -1;
+                            if (m > 0 && rd(barr + 16, p->bonuses, (size_t)m * 4)) {
+                                p->nBonuses = m;
+                                for (int k = 0; k < m; k++) {
+                                    const char *bt = state_bonus_title(p->bonuses[k]);
+                                    if (strstr(bt, "LIFEREGEN") || strstr(bt, "Bloodthirst") || strstr(bt, "BLOODTHIRST")) { p->hasBloodthirst = 1; break; }
+                                }
+                            } else if (m > 0) p->bonusTotal = -1;
                         }
                     }
                 }

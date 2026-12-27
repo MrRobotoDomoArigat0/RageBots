@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.4 (2026-12-26)
+
+### Both skills / general
+- `WeaponHeadStartSec` default lowered from 10 to 5 seconds.
+- `BloodthirstSkipFood=1` (new): in Survival, bots with the Bloodthirst perk (`BONUS_LIFEREGEN_TITLE`) skip food and are skipped by food reservation.
+- `StarSaveOnly=0` (new): when set to 1, applies the Survival star-saving rule (`StarSaveHealth` / surrounded, keeping held/juggled emergencies) in all modes and both Easy and Normal skill levels.
+- `BotsAdvanceWhenPlayersDown=1` (new): fixes the Arcade/stage softlock where bots waited behind a dead P1 and never triggered the exit; once every human is down and no enemies remain for 3 s, bots walk forward to advance the stage.
+- Steam Deck / Proton menu fixes:
+  - `[Input] MenuCombo=Back+Start` (new: `Back+Start`, `L3+R3`, or `Off`) to open/close the menu from a controller.
+  - `[Display] OverlayMode=Auto` (new: `Auto`, `Layered`, or `Plain`): plain non-transparent GDI popup fallback under Wine/Proton or if `UpdateLayeredWindow` fails.
+  - Relaxed foreground-window PID focus check under Wine/Proton and added diagnostic logging for F7 source, focus reason, and overlay creation/drawing.
+
+### Normal bot skill
+- Survival post-perk weapon grab: ~2.5 s after a bot picks up a perk, it looks for the nearest safe weapon (no enemies nearby) across a wider search range before heading to the portal. While any human player is alive, bots still stay out of the portal.
+- `FullHealLifePercent=60` (new, 0 = off): skips full-heal food (`lifeGain >= 80` / 75% max life) while life is above the threshold.
+
 ## v1.3 (2026-11-26)
 
 ### Both skills

@@ -608,6 +608,67 @@ int main(void) {
         run(60 * 3, &t, mv_wall);
         CHECK(dec(D_WALLSTUCK) == 0 && dec(D_DETOUR) >= 1, "%s: approaching an enemy behind a wall: approach's own detour %d, watchdog %d", S, dec(D_DETOUR), dec(D_WALLSTUCK));
         g_wallX = -1e9f;
+
+        /* 32a. v1.4 FullHealLifePercent (Normal only): at 70% life, skip full heal (lifeGain 100) but eat apple (lifeGain 30); at 50% eat full heal */
+        C.fullHealLifePct = 60; C.bloodthirstSkipFood = 1; C.starSaveOnly = 0; C.botsAdvanceWhenPlayersDown = 1;
+        if (sk) {
+            world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 70; me->maxLife = 100;
+            w.pk[0].addr = 0x5001; w.pk[0].kind = PK_FOOD; w.pk[0].lifeGain = 100.0f; w.pk[0].pos.x = 2.0f; w.pk[0].pos.z = 1.5f; w.npk = 1;
+            run(60 * 2, &t, move_me_toward_stick);
+            CHECK(dec(D_FOOD) == 0, "Normal v1.4 FullHealLifePercent=60: at 70%% skips full heal (food %d)", dec(D_FOOD));
+            world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 70; me->maxLife = 100;
+            w.pk[0].addr = 0x5002; w.pk[0].kind = PK_FOOD; w.pk[0].lifeGain = 30.0f; w.pk[0].pos.x = 2.0f; w.pk[0].pos.z = 1.5f; w.npk = 1;
+            run(60 * 2, &t, move_me_toward_stick);
+            CHECK(dec(D_FOOD) >= 1, "Normal v1.4 FullHealLifePercent=60: at 70%% eats apple (+30) (food %d)", dec(D_FOOD));
+            world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 50; me->maxLife = 100;
+            w.pk[0].addr = 0x5003; w.pk[0].kind = PK_FOOD; w.pk[0].lifeGain = 100.0f; w.pk[0].pos.x = 2.0f; w.pk[0].pos.z = 1.5f; w.npk = 1;
+            run(60 * 2, &t, move_me_toward_stick);
+            CHECK(dec(D_FOOD) >= 1, "Normal v1.4 FullHealLifePercent=60: at 50%% eats full heal (food %d)", dec(D_FOOD));
+        }
+
+        /* 32b. v1.4 BloodthirstSkipFood: bot with Bloodthirst skips food; another bot does not reserve food for it */
+        world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 40; me->maxLife = 100;
+        w.survActive = 1; w.nps = 4; w.ps[1].hasBloodthirst = 1;
+        w.pk[0].addr = 0x5010; w.pk[0].kind = PK_FOOD; w.pk[0].lifeGain = 30.0f; w.pk[0].pos.x = 2.0f; w.pk[0].pos.z = 1.5f; w.npk = 1;
+        run(60 * 2, &t, move_me_toward_stick);
+        CHECK(dec(D_FOOD) == 0, "%s v1.4 BloodthirstSkipFood=1: Bloodthirst bot at 40%% skips food (food %d)", S, dec(D_FOOD));
+
+        /* 32c. v1.4 StarSaveOnly=1: applies Survival star saving in Arcade on both Easy and Normal */
+        C.starSaveOnly = 1; C.starSavePct = 25;
+        world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 60; me->maxLife = 100;
+        w.nps = 4; w.ps[1].stars = 2; w.survActive = 0;
+        { Chr *e = mk(2, 180, 1, -1, 1.0f, 1.5f, -1, CS_STANDMOVE); e->boss = 1; e->life = 400; e->maxLife = 400; }
+        run(60 * 2, &t, NULL);
+        CHECK(dec(D_STAR) == 0, "%s v1.4 StarSaveOnly=1: Arcade at 60%% vs boss keeps star (star %d)", S, dec(D_STAR));
+        world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->life = 20; me->maxLife = 100;
+        w.nps = 4; w.ps[1].stars = 2; w.survActive = 0;
+        { Chr *e = mk(2, 181, 1, -1, 1.0f, 1.5f, -1, CS_STANDMOVE); e->boss = 1; e->life = 400; e->maxLife = 400; }
+        run(60 * 2, &t, NULL);
+        CHECK(dec(D_STAR) >= 1, "%s v1.4 StarSaveOnly=1: Arcade at 20%% vs boss uses star (star %d)", S, dec(D_STAR));
+        C.starSaveOnly = 0;
+
+        /* 32d. v1.4 BotsAdvanceWhenPlayersDown=1: Arcade with P1 dead and no enemies for >3 s -> bot walks right past P1 */
+        C.botsAdvanceWhenPlayersDown = 1;
+        world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->pos.x = 0.0f;
+        w.ch[0].life = 0; w.ch[0].state = CS_STANDDIE; w.ch[0].pos.x = 0.0f;
+        w.haveCam = 1; w.cam.x = 0.0f;
+        run(60 * 5, &t, move_me_toward_stick);
+        CHECK(dec(D_ADVANCE) >= 1 && me->pos.x > 3.0f, "%s v1.4 BotsAdvanceWhenPlayersDown=1: walks right past dead P1 (adv %d, x %.1f)", S, dec(D_ADVANCE), me->pos.x);
+
+        /* 32e. v1.4 Survival post-perk weapon grab (Normal only): ~2.5 s after bot picks perk, grabs safe weapon at 7x range before portal */
+        if (sk) {
+            world_reset(); bot_reset(1); g_me = me = &w.ch[1]; me->pos.x = 0.0f; me->pos.z = 1.5f;
+            w.survActive = 1; w.survLevelId = 1; w.survWaveId = 1; w.ch[0].life = 0; w.ch[0].state = CS_STANDDIE;
+            w.haveCam = 1; w.cam.x = 4.0f;
+            w.nact = 1; w.act[0].uid = 9001; w.act[0].isPortal = 0; w.act[0].bonusId = 6; w.act[0].state = 1; w.act[0].pos.x = 0.0f; w.act[0].pos.z = 1.5f;
+            run(30, &t, move_me_toward_stick);
+            /* perk taken; portal spawns far right; safe weapon at x = 8.0 (beyond normal 4x range ~4.8) */
+            w.nact = 1; w.act[0].uid = 9002; w.act[0].isPortal = 1; w.act[0].state = 1; w.act[0].pos.x = 12.0f; w.act[0].pos.z = 1.5f;
+            w.pk[0].addr = 0x5020; w.pk[0].kind = PK_WEAPON; w.pk[0].pos.x = 8.0f; w.pk[0].pos.z = 1.5f; w.npk = 1;
+            run(60 * 5, &t, move_me_toward_stick);
+            CHECK(dec(D_M_SURVWEAP) >= 1 && dec(D_WEAPONPICK) >= 1, "Normal v1.4 Survival post-perk weapon grab at 7x range (survweap %d, weap %d)", dec(D_M_SURVWEAP), dec(D_WEAPONPICK));
+        }
+        C.fullHealLifePct = 0; C.bloodthirstSkipFood = 0; C.botsAdvanceWhenPlayersDown = 0;
     }
     C.botSkill = 0;
     printf("%s (%d failure(s))\n", fails ? "FAIL" : "PASS", fails);

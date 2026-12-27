@@ -66,7 +66,7 @@ typedef struct { int ctrl, type, status; } SlotInfo;
 typedef struct { int playable, continues, allyId; float life, fury; int score;
                  int stars; float banked; int starBtn, starYB; float weaponLife;
                  int alt[5];
-    int nBonuses, bonusTotal; int bonuses[64]; } PlayerStateInfo;   /* v1.1 stage 4: alternative blitz / neutral / forward / air special / star move picked in the menu (-1 unknown) */
+    int nBonuses, bonusTotal; int bonuses[64]; int hasBloodthirst; } PlayerStateInfo;   /* v1.1 stage 4: alternative blitz / neutral / forward / air special / star move picked in the menu (-1 unknown) */
                  /* m7.2: weaponInHandLife (-1 unknown); m4: starCount, bankedLife, star-move control options (-1 unknown) */
 
 #define W_MAXCH 64
@@ -163,6 +163,7 @@ void state_roster_set(const RosterEntry *r, int n);        /* tests: install a r
 int  state_init(const void *exeBase);   /* 1 = resolver OK (layouts found) */
 int  state_available(void);             /* resolver OK and not permanently failed */
 const char *state_failure(void);        /* why not, for the log */
+const char *state_bonus_title(int bonusId);   /* v1.4: SurvivalBonus title by id, or "" */
 int  state_read(World *w);              /* main thread, once per frame; 1 = world->ok */
 void state_set_wanted(int wanted);      /* allow background searches (bots on, or diagnostics) */
 void state_dump(const World *w, const char *tag);

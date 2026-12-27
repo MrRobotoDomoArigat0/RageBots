@@ -96,9 +96,11 @@ int menu_nav(MenuModel *m, int key) {
 int menu_lines(const MenuModel *m, char lines[][96], int colors[], int max) {
     int n = 0;
 #define ADD(col, ...) do { if (n < max) { snprintf(lines[n], 96, __VA_ARGS__); colors[n] = (col); n++; } } while (0)
-    ADD(MC_TITLE, "RAGE BOTS v1.3");   /* v1.3 release */
+    ADD(MC_TITLE, "RAGE BOTS v1.4");   /* v1.4 release */
     ADD(MC_TEXT, "By: MrRobotoDomoArigato");
-    ADD(MC_GREY, "F7 close, arrows, Enter");
+    if (C.menuCombo == 1) ADD(MC_GREY, "F7 close (or Back+Start), arrows, Enter");
+    else if (C.menuCombo == 2) ADD(MC_GREY, "F7 close (or L3+R3), arrows, Enter");
+    else ADD(MC_GREY, "F7 close, arrows, Enter");
     ADD(MC_TEXT, "Where: %s", m->where[0] ? m->where : "-");
     if (m->slots[0]) ADD(MC_TEXT, "Slots: %s", m->slots);
     for (int i = 0; i < MENU_BOTS; i++) {
@@ -129,8 +131,13 @@ static struct {
     HWND hwnd, game;
     int want, quit, dirty;                  /* want = 1 shown, 0 hidden */
     char lines[OV_MAXL][96]; int colors[OV_MAXL], n;
-    int failed;
+    int failed, okLogged, plain;            /* v1.4: plain = non-layered opaque GDI popup fallback */
+    uint32_t *plainImg; int plainW, plainH;
 } OV;
+static int ov_is_wine(void) {
+    HMODULE n = GetModuleHandleW(L"ntdll.dll");
+    return n && GetProcAddress(n, "wine_get_version") != NULL;
+}
 
 /* draws the panel into a new premultiplied BGRA buffer (malloc'd; caller frees). gameH = game client height */
 uint32_t *overlay_compose(char lines[][96], const int *colors, int n, int gameH, int *outW, int *outH) {
@@ -181,6 +188,33 @@ uint32_t *overlay_compose(char lines[][96], const int *colors, int n, int gameH,
     SelectObject(dc, oldF); DeleteObject(font); DeleteDC(dc); ReleaseDC(NULL, screen);
     *outW = W; *outH = H; return out;
 }
+static HWND ov_create_win(int plain) {
+    DWORD ex = plain
+        ? (WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+        : (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+    HWND h = CreateWindowExW(ex, L"SoR4BotsMenuOverlay", L"Rage Bots menu", WS_POPUP, 0, 0, 1, 1, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!h) LOGE("menu overlay: CreateWindowExW(%s) failed (%lu)", plain ? "plain" : "layered", GetLastError());
+    return h;
+}
+static void ov_render_plain(const uint32_t *img, int W, int H, int x, int y) {
+    uint32_t *op = (uint32_t *)malloc((size_t)W * H * 4);
+    if (!op) return;
+    /* flatten premultiplied BGRA onto solid dark panel (18, 18, 24) */
+    for (int i = 0; i < W * H; i++) {
+        uint32_t v = img[i];
+        int a = (int)((v >> 24) & 0xff);
+        int R = (int)((v >> 16) & 0xff) + 18 * (255 - a) / 255;
+        int G = (int)((v >> 8) & 0xff) + 18 * (255 - a) / 255;
+        int B = (int)(v & 0xff) + 24 * (255 - a) / 255;
+        if (R > 255) R = 255; if (G > 255) G = 255; if (B > 255) B = 255;
+        op[i] = 0xff000000u | ((uint32_t)R << 16) | ((uint32_t)G << 8) | (uint32_t)B;
+    }
+    free(OV.plainImg); OV.plainImg = op; OV.plainW = W; OV.plainH = H;
+    SetWindowPos(OV.hwnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(OV.hwnd, NULL, FALSE);
+    UpdateWindow(OV.hwnd);
+    if (!OV.okLogged) { OV.okLogged = 1; LOGI("menu overlay: plain window painted (%dx%d at %d,%d)", W, H, x, y); }
+}
 static void ov_render(void) {
     char lines[OV_MAXL][96]; int colors[OV_MAXL], n; HWND game;
     EnterCriticalSection(&OV.cs);
@@ -190,29 +224,57 @@ static void ov_render(void) {
     if (game && IsWindow(game)) { GetClientRect(game, &cr); ClientToScreen(game, &org); }
     int W, H; uint32_t *img = overlay_compose(lines, colors, n, cr.bottom - cr.top, &W, &H);
     if (!img) return;
+    int fh = (cr.bottom - cr.top) / 34; if (fh < 14) fh = 14; if (fh > 42) fh = 42;
+    POINT dst = { org.x + fh, org.y + fh };
+    if (OV.plain) {
+        ov_render_plain(img, W, H, dst.x, dst.y);
+        free(img); return;
+    }
     HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
     void *bits = NULL; HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    int ulwOk = 0;
     if (bmp && bits) {
         memcpy(bits, img, (size_t)W * H * 4);
         HGDIOBJ oldB = SelectObject(dc, bmp);
-        int fh = (cr.bottom - cr.top) / 34; if (fh < 14) fh = 14; if (fh > 42) fh = 42;
-        POINT dst = { org.x + fh, org.y + fh }, src = { 0, 0 }; SIZE size = { W, H };
+        POINT src = { 0, 0 }; SIZE size = { W, H };
         BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-        if (!UpdateLayeredWindow(OV.hwnd, screen, &dst, &size, dc, &src, 0, &bf, ULW_ALPHA) && !OV.failed) {
-            OV.failed = 1; LOGE("menu overlay: UpdateLayeredWindow failed (%lu)", GetLastError());
+        ulwOk = UpdateLayeredWindow(OV.hwnd, screen, &dst, &size, dc, &src, 0, &bf, ULW_ALPHA) != 0;
+        if (!ulwOk) {
+            DWORD err = GetLastError();
+            if (!OV.failed) { OV.failed = 1; LOGE("menu overlay: UpdateLayeredWindow failed (%lu)", err); }
+        } else if (!OV.okLogged) {
+            OV.okLogged = 1; LOGI("menu overlay: UpdateLayeredWindow OK (%dx%d at %ld,%ld)", W, H, (long)dst.x, (long)dst.y);
         }
-        SetWindowPos(OV.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (ulwOk) SetWindowPos(OV.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         SelectObject(dc, oldB);
     }
     if (bmp) DeleteObject(bmp);
-    DeleteDC(dc); ReleaseDC(NULL, screen); free(img);
+    DeleteDC(dc); ReleaseDC(NULL, screen);
+    if (!ulwOk && C.overlayMode == 0) {
+        LOGI("menu overlay: Auto mode falling back to plain non-transparent window.");
+        DestroyWindow(OV.hwnd); OV.hwnd = ov_create_win(1); OV.plain = 1; OV.okLogged = 0;
+        if (OV.hwnd) ov_render_plain(img, W, H, dst.x, dst.y);
+    }
+    free(img);
 }
 static LRESULT CALLBACK ov_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_ERASEBKGND && OV.plain) return 1;
+    if (msg == WM_PAINT && OV.plain) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        if (OV.plainImg && OV.plainW > 0 && OV.plainH > 0) {
+            BITMAPINFO bi; memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = OV.plainW; bi.bmiHeader.biHeight = -OV.plainH;
+            bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+            SetDIBitsToDevice(dc, 0, 0, (DWORD)OV.plainW, (DWORD)OV.plainH, 0, 0, 0, (UINT)OV.plainH, OV.plainImg, &bi, DIB_RGB_COLORS);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
     return DefWindowProcW(h, msg, wp, lp);
 }
 static DWORD WINAPI ov_thread(LPVOID p) {
@@ -220,10 +282,14 @@ static DWORD WINAPI ov_thread(LPVOID p) {
     WNDCLASSW wc; memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = ov_proc; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"SoR4BotsMenuOverlay";
     RegisterClassW(&wc);
-    OV.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                              wc.lpszClassName, L"Rage Bots menu", WS_POPUP, 0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL);
-    if (!OV.hwnd) { LOGE("menu overlay: could not create the window (%lu); the menu still works but is not drawn.", GetLastError()); return 0; }
-    LOGI("menu overlay window ready (translucent, top-most, click-through, never takes focus).");
+    int wine = ov_is_wine();
+    OV.plain = C.overlayMode == 2 || (C.overlayMode == 0 && wine);
+    OV.hwnd = ov_create_win(OV.plain);
+    if (!OV.hwnd) { LOGE("menu overlay: could not create the window; the menu still works but is not drawn."); return 0; }
+    LOGI("menu overlay window ready (%s, OverlayMode=%s%s, top-most, click-through, never takes focus).",
+         OV.plain ? "plain opaque" : "translucent layered",
+         C.overlayMode == 2 ? "Plain" : C.overlayMode == 1 ? "Layered" : "Auto",
+         wine ? ", Wine detected" : "");
     int shown = 0; RECT lastRc = { 0 };
     for (;;) {
         DWORD r = MsgWaitForMultipleObjects(1, &OV.evt, FALSE, shown ? 250 : INFINITE, QS_ALLINPUT);
@@ -231,16 +297,17 @@ static DWORD WINAPI ov_thread(LPVOID p) {
         (void)r;
         if (OV.quit) break;
         int want = OV.want;
-        if (!want && shown) { ShowWindow(OV.hwnd, SW_HIDE); shown = 0; continue; }
+        if (!want && shown) { ShowWindow(OV.hwnd, SW_HIDE); shown = 0; LOGD("menu overlay: hidden"); continue; }
         if (!want) continue;
         RECT rc = { 0 }; POINT o = { 0, 0 };
         if (OV.game && IsWindow(OV.game)) { GetClientRect(OV.game, &rc); ClientToScreen(OV.game, &o); OffsetRect(&rc, o.x, o.y); }
         if (OV.dirty || !shown || memcmp(&rc, &lastRc, sizeof rc)) {
             lastRc = rc; ov_render();
-            if (!shown) { ShowWindow(OV.hwnd, SW_SHOWNOACTIVATE); shown = 1; }
+            if (!shown && OV.hwnd) { BOOL sr = ShowWindow(OV.hwnd, SW_SHOWNOACTIVATE); shown = 1; LOGD("menu overlay: ShowWindow(SW_SHOWNOACTIVATE) -> %d (gameHwnd=%p)", (int)sr, (void *)OV.game); }
         }
     }
-    DestroyWindow(OV.hwnd); OV.hwnd = NULL;
+    if (OV.hwnd) { DestroyWindow(OV.hwnd); OV.hwnd = NULL; }
+    free(OV.plainImg); OV.plainImg = NULL;
     return 0;
 }
 void overlay_show(void *gameHwnd, const MenuModel *m) {

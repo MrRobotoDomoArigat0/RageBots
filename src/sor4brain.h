@@ -54,13 +54,13 @@ enum { D_COMBO, D_LAUNCHER, D_BLITZ, D_BACKATTACK, D_GRABTRY, D_GRAB, D_GRABHIT,
        D_FOOD, D_FOODLEFT, D_WEAPONPICK, D_WEAPONTHROW, D_GRENADEBACK, D_GRENADEAVOID,
        D_RUN, D_DASH, D_POGO, D_JUGGLE, D_PULL, D_DOUBLEGRAB, D_STUNGRENADE, D_RETREAT,
        D_UNREACHABLE, D_DETOUR, D_SHIELDFLANK, D_SHIELDGRAB, D_JUMPATTACK, D_BREAK, D_MONEY, D_CHAIN,
-       D_JUMPIN, D_AIRATTACK, D_JCCOMBO, D_AIRSPECIAL, D_CROWDKICK, D_ANTIAIR, D_YIELD, D_BREAKALIGN, D_BREAKMISS, D_FOODSHARE, D_SPREAD, D_WAITDOWN, D_SLAMEVADE, D_SHIELDTAC, D_TRAP, D_CAGED, D_BARREL, D_OFFFLOOR, D_ROBOTPART, D_PARTEVADE, D_RETALIATE, D_WALLSTUCK,
+       D_JUMPIN, D_AIRATTACK, D_JCCOMBO, D_AIRSPECIAL, D_CROWDKICK, D_ANTIAIR, D_YIELD, D_BREAKALIGN, D_BREAKMISS, D_FOODSHARE, D_SPREAD, D_WAITDOWN, D_SLAMEVADE, D_SHIELDTAC, D_TRAP, D_CAGED, D_BARREL, D_OFFFLOOR, D_ROBOTPART, D_PARTEVADE, D_RETALIATE, D_WALLSTUCK, D_ADVANCE,
        /* v1.1 Normal skill only (internal name Mania; never counted with BotSkill=0) */
        D_M_REPOS, D_M_WALL, D_M_FOLLOWUP, D_M_STEPAWAY, D_M_PANIC, D_M_ROWDODGE, D_M_GU, D_M_GUCATCH, D_M_THROW, D_M_SMASH, D_M_PUSH, D_M_DIVE,
        D_M_HEAVYLANE, D_M_OBJROW, D_M_DIAG, D_M_BAIT, D_M_LOWLIFE, D_M_UNSTACK,   /* v1.1 stage 3 */
        D_M_FWDSP, D_M_LEAP, D_M_PIPE, D_M_TRAPSRC, D_M_PICKTRAP, D_M_GREEN,   /* v1.1 stage 4 */
        D_M_PERK, D_M_PORTAL, D_M_STARSAVE,   /* v1.2 Survival */
-       D_M_VARIED, D_COUNT };   /* v1.3 Normal: varied / longer strings */
+       D_M_VARIED, D_M_SURVWEAP, D_COUNT };   /* v1.3 Normal: varied strings; v1.4 Survival post-perk weapon */
 extern const char *const k_dec_names[D_COUNT];
 
 /* m3: driving the character select with the bot's own pad, one visit at a time */
@@ -177,6 +177,7 @@ typedef struct {
     uint64_t mRowUntil, mRowCool; uint32_t mRowUid; float mRowZ;
     uint32_t mPushUid, mPushNoteUid; uint64_t mPushSince, mPushOkAt; int mPushSide;
     uint64_t starSaveNoteAt;     /* v1.2 */
+    uint64_t advSince; int advNoted;   /* v1.4: BotsAdvanceWhenPlayersDown */
     uint64_t mLastDive;   /* v1.1 stage 2: air special (Axel's Dragon Dive) */
     /* v1.1 stage 3 (Normal only) */
     uint64_t mGuardUntil; uint32_t mGuardUid; float mGuardX, mGuardZ; int mGuardKind; uint64_t mGuardEndAt; float mGuardFX, mGuardFZ; float mLeapBX, mLeapBZ; uint64_t mLeapAt;   /* out of a heavy's lane / a flying object's row */

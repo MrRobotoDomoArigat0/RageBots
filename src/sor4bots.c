@@ -27,7 +27,7 @@
 #include "sor4brain.h"
 #include "sor4menu.h"
 
-#define SOR4BOTS_VERSION "RageBots v1.3"
+#define SOR4BOTS_VERSION "RageBots v1.4"
 
 /* ---- minimal SDL2 ABI (from SDL 2.32 headers; stable across SDL2) ---- */
 typedef uint8_t Uint8; typedef int16_t Sint16; typedef uint16_t Uint16; typedef uint32_t Uint32;
@@ -218,6 +218,8 @@ static void load_config(void) {
     for (int i = 1; i < 3; i++) if (C.botOn[i] && !C.botOn[i - 1]) { C.botOn[i] = 0; C.botNormalized |= 1 << i; }
     C.overlay = GetPrivateProfileIntW(L"Debug", L"Overlay", 1, ini) != 0;
     C.forceBorderless = GetPrivateProfileIntW(L"Display", L"ForceBorderless", 1, ini) != 0;   /* v1.1 stage 3 */
+    GetPrivateProfileStringW(L"Display", L"OverlayMode", L"Auto", buf, 128, ini);             /* v1.4: Auto / Layered / Plain */
+    C.overlayMode = !_wcsicmp(buf, L"Plain") ? 2 : !_wcsicmp(buf, L"Layered") ? 1 : 0;
     C.startActive = GetPrivateProfileIntW(L"Bots", L"StartActive", 0, ini) != 0;
     GetPrivateProfileStringW(L"Bots", L"AttachMode", C.startActive ? L"Auto" : L"OnF7", buf, 128, ini);
     C.attachOnF7 = _wcsicmp(buf, L"Auto") != 0;
@@ -226,6 +228,8 @@ static void load_config(void) {
     C.reorderLatePads = GetPrivateProfileIntW(L"Bots", L"ReorderLatePads", 0, ini) != 0;
     C.legacyDrivers = GetPrivateProfileIntW(L"Input", L"LegacyInputDrivers", 1, ini) != 0;
     C.hideDuplicatePads = GetPrivateProfileIntW(L"Input", L"HideDuplicatePads", 1, ini) != 0;
+    GetPrivateProfileStringW(L"Input", L"MenuCombo", L"Back+Start", buf, 128, ini);          /* v1.4: Back+Start / L3+R3 / Off */
+    C.menuCombo = (!_wcsicmp(buf, L"Off") || !_wcsicmp(buf, L"None") || !wcscmp(buf, L"0")) ? 0 : (!_wcsicmp(buf, L"L3+R3") || !_wcsicmp(buf, L"LS+RS")) ? 2 : 1;
 
     GetPrivateProfileStringW(L"Brain", L"Mode", L"Smart", buf, 128, ini);
     C.smart = _wcsicmp(buf, L"Test") != 0;
@@ -255,7 +259,7 @@ static void load_config(void) {
     C.useGrabs = GetPrivateProfileIntW(L"Brain", L"UseGrabs", 1, ini) != 0;
     C.foodLifePct = clampi(GetPrivateProfileIntW(L"Brain", L"FoodLifePercent", 75, ini), 0, 100);
     C.itemHeadStartMs = 1000 * clampi(GetPrivateProfileIntW(L"Brain", L"PlayerItemHeadStartSec", 7, ini), 0, 600);   /* m5; v1.3: 7 s (money, stars) */
-    C.weaponHeadStartMs = 1000 * clampi(GetPrivateProfileIntW(L"Brain", L"WeaponHeadStartSec", 10, ini), 0, 600);   /* v1.3: weapons keep 10 s */
+    C.weaponHeadStartMs = 1000 * clampi(GetPrivateProfileIntW(L"Brain", L"WeaponHeadStartSec", 5, ini), 0, 600);    /* v1.4: weapons default 5 s */
     C.breakObjects = GetPrivateProfileIntW(L"Brain", L"BreakObjects", 1, ini) != 0;
     C.weaponThrows = GetPrivateProfileIntW(L"Brain", L"WeaponThrows", 1, ini) != 0;   /* m7.2 */
     C.friendlyRetaliate = GetPrivateProfileIntW(L"Brain", L"FriendlyRetaliate", 1, ini) != 0;   /* m7.4 */
@@ -264,6 +268,10 @@ static void load_config(void) {
     C.botSkill = !_wcsicmp(buf, L"Normal") || !_wcsicmp(buf, L"Mania") || !wcscmp(buf, L"1") ? 1 : 0;
     C.perkWaitSec = clampi(GetPrivateProfileIntW(L"Brain", L"PerkWaitSeconds", 7, ini), 0, 120);   /* v1.2 */
     C.starSavePct = clampi(GetPrivateProfileIntW(L"Brain", L"StarSaveHealth", 25, ini), 0, 100);     /* v1.2 */
+    C.fullHealLifePct = clampi(GetPrivateProfileIntW(L"Brain", L"FullHealLifePercent", 60, ini), 0, 100);   /* v1.4 */
+    C.bloodthirstSkipFood = GetPrivateProfileIntW(L"Brain", L"BloodthirstSkipFood", 1, ini) != 0;            /* v1.4 */
+    C.starSaveOnly = GetPrivateProfileIntW(L"Brain", L"StarSaveOnly", 0, ini) != 0;                          /* v1.4 */
+    C.botsAdvanceWhenPlayersDown = GetPrivateProfileIntW(L"Brain", L"BotsAdvanceWhenPlayersDown", 1, ini) != 0; /* v1.4 */
 
     GetPrivateProfileStringW(L"TestBrain", L"JoinButton", L"A", buf, 128, ini); C.joinButton = parse_button(buf, BTN_A);
     C.joinPresses = clampi(GetPrivateProfileIntW(L"TestBrain", L"JoinPresses", 2, ini), 0, 10);
@@ -766,14 +774,30 @@ static void menu_key(int mk) {
 static void f7_toggle(const char *how) {
     if (g_menuOpen) menu_close(how); else menu_open(how);
 }
+static int g_f7NoFocusLogged;
+static ULONGLONG g_comboSince; static int g_comboFired;
+static const char *is_wine_ver(void) {
+    typedef const char *(CDECL *PFN_WineVer)(void);
+    static int checked; static const char *ver;
+    if (!checked) {
+        checked = 1;
+        HMODULE n = GetModuleHandleW(L"ntdll.dll");
+        PFN_WineVer fn = n ? (PFN_WineVer)(void *)GetProcAddress(n, "wine_get_version") : NULL;
+        ver = fn ? fn() : NULL;
+    }
+    return ver;
+}
 static void f7_event(void) {
     if (g_f7By == 2) { g_f7By = 3; return; }          /* the keyboard-state poll already handled this press */
-    g_f7By = 1; f7_toggle("F7");                       /* new press (a missed key-up must not swallow it) */
+    g_f7By = 1; f7_toggle("F7 key event");             /* new press (a missed key-up must not swallow it) */
 }
 static void f7_poll(void) {
     if (!R.GetKeyboardState || !R.GetKeyboardFocus) return;
     int n = 0; const Uint8 *ks = R.GetKeyboardState(&n);
-    int down = ks && n > SDL_SCANCODE_F7 && ks[SDL_SCANCODE_F7] && R.GetKeyboardFocus() != NULL;
+    int raw = ks && n > SDL_SCANCODE_F7 && ks[SDL_SCANCODE_F7];
+    void *kf = R.GetKeyboardFocus();
+    if (raw && !kf && !g_f7NoFocusLogged) { g_f7NoFocusLogged = 1; LOGI("F7 key held in SDL_GetKeyboardState, but SDL_GetKeyboardFocus() is NULL."); }
+    int down = raw && kf != NULL;
     if (down && !g_f7PrevDown) {
         if (g_f7By == 0) {
             if (!g_f7PollLogged) { g_f7PollLogged = 1; LOGI("F7 noticed from the keyboard state before (or without) a key event."); }
@@ -782,6 +806,26 @@ static void f7_poll(void) {
     }
     if (!down && g_f7PrevDown) g_f7By = 0;
     g_f7PrevDown = down;
+}
+/* v1.4: controller combo to open/close the menu (MenuCombo=Back+Start or L3+R3) */
+static void menu_combo_poll(ULONGLONG now) {
+    if (!C.menuCombo) return;
+    SDL_GameController *gcs[8]; int n = human_pads(gcs, 8);
+    int held = 0;
+    for (int i = 0; i < n; i++) {
+        SDL_GameController *g = gcs[i];
+        if (C.menuCombo == 1 && R.GCGetButton(g, BTN_BACK) && R.GCGetButton(g, BTN_START)) { held = 1; break; }
+        if (C.menuCombo == 2 && R.GCGetButton(g, BTN_LSTICK) && R.GCGetButton(g, BTN_RSTICK)) { held = 1; break; }
+    }
+    if (held) {
+        if (!g_comboSince) g_comboSince = now;
+        if (!g_comboFired && now - g_comboSince >= 200) {
+            g_comboFired = 1;
+            int wasOpen = g_menuOpen;
+            f7_toggle(C.menuCombo == 2 ? "L3+R3 combo" : "Back+Start combo");
+            if (!wasOpen && g_menuOpen) { g_navHeld[MK_CLOSE] = 1; g_navHeld[MK_OK] = 1; }   /* don't close immediately while Start is still held */
+        }
+    } else { g_comboSince = 0; g_comboFired = 0; }
 }
 /* menu keys from the game's key events: arrows, Enter/Space, Esc/Backspace */
 static int key_to_mk(int sc) {
@@ -820,25 +864,38 @@ static void menu_pad_poll(ULONGLONG now) {
  * menu is open, which is where the m2.3 bot was tapping.) */
 typedef void *(WINAPI *PFN_GetFg)(void); typedef DWORD (WINAPI *PFN_GetWTPid)(void *, DWORD *);
 /* g_testAssumeFocus ([Debug] TestAssumeFocus=1): only for the windowless Wine host test */
+static char g_focusWhy[96] = "ok";
 static int game_focused(void) {
-    if (g_testAssumeFocus || !R.GetKeyboardFocus) return 1;
+    if (g_testAssumeFocus || !R.GetKeyboardFocus) { snprintf(g_focusWhy, sizeof g_focusWhy, "assumed"); return 1; }
     void *win = R.GetKeyboardFocus();
-    if (!win) return 0;
-    if (R.GetWindowFlags) { Uint32 f = R.GetWindowFlags(win); if (!(f & 0x200u) || (f & 0x40u)) return 0; }  /* INPUT_FOCUS, MINIMIZED */
+    if (!win) { snprintf(g_focusWhy, sizeof g_focusWhy, "SDL_GetKeyboardFocus is NULL"); return 0; }
+    if (R.GetWindowFlags) {
+        Uint32 f = R.GetWindowFlags(win);
+        if (!(f & 0x200u) || (f & 0x40u)) { snprintf(g_focusWhy, sizeof g_focusWhy, "SDL flags 0x%08X (no INPUT_FOCUS or MINIMIZED)", f); return 0; }
+    }
+    if (is_wine_ver()) { snprintf(g_focusWhy, sizeof g_focusWhy, "SDL focus OK (Wine: GetForegroundWindow PID check relaxed)"); return 1; }
     static PFN_GetFg fg; static PFN_GetWTPid wtp; static int tried;
     if (!tried) { tried = 1; HMODULE u = GetModuleHandleW(L"user32.dll"); if (u) { fg = (PFN_GetFg)(void *)GetProcAddress(u, "GetForegroundWindow"); wtp = (PFN_GetWTPid)(void *)GetProcAddress(u, "GetWindowThreadProcessId"); } }
-    if (fg && wtp) { void *h = fg(); DWORD pid = 0; if (!h) return 0; wtp(h, &pid); if (pid != GetCurrentProcessId()) return 0; }
+    if (fg && wtp) {
+        void *h = fg(); DWORD pid = 0;
+        if (!h) { snprintf(g_focusWhy, sizeof g_focusWhy, "GetForegroundWindow is NULL"); return 0; }
+        wtp(h, &pid);
+        if (pid != GetCurrentProcessId()) { snprintf(g_focusWhy, sizeof g_focusWhy, "GetForegroundWindow pid %lu != ours %lu", pid, GetCurrentProcessId()); return 0; }
+    }
+    snprintf(g_focusWhy, sizeof g_focusWhy, "ok");
     return 1;
 }
 
 /* ---------------- per-frame work ---------------- */
 static void frame_tick(ULONGLONG now) {
     static int wasOk, focusLogged = -1;
-    if (g_joyReady) f7_poll();
+    if (g_joyReady) { f7_poll(); menu_combo_poll(now); }
     g_focusNow = game_focused();
     if (g_focusNow != focusLogged) {
-        if (focusLogged >= 0 || !g_focusNow)
-            LOGI(g_focusNow ? "Game window has focus again; bots wait %d ms before pressing anything." : "Game window lost focus; bot pads held neutral until it is back.", C.focusGraceMs);
+        if (focusLogged >= 0 || !g_focusNow) {
+            if (g_focusNow) LOGI("Game window has focus again (%s); bots wait %d ms before pressing anything.", g_focusWhy, C.focusGraceMs);
+            else LOGI("Game window lost focus (%s); bot pads held neutral until it is back.", g_focusWhy);
+        }
         focusLogged = g_focusNow;
     }
     brain_set_focus(g_focusNow, now);
@@ -1209,13 +1266,18 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r) {
              C.botOn[0] ? "ON" : "off", C.botChar[0], C.botColor[0], C.botOn[1] ? "ON" : "off", C.botChar[1], C.botColor[1], C.botOn[2] ? "ON" : "off", C.botChar[2], C.botColor[2],
              C.attachOnF7 ? "OnF7" : "Auto", C.startActive, C.attachDelayMs, C.settleMs, C.reorderLatePads, C.inputFallbackSeconds, C.legacyDrivers, C.hideDuplicatePads, C.diagnostics,
              C.smart ? "Smart" : "Test", C.dumpState, C.dumpEveryNFrames, C.brainLogMs, C.overlay, C.forceBorderless);
+        if (is_wine_ver()) LOGI("Runtime: Wine/Proton detected (%s); foreground-window PID focus check relaxed.", is_wine_ver());
+        LOGI("Menu: MenuCombo=%s OverlayMode=%s", C.menuCombo == 1 ? "Back+Start" : C.menuCombo == 2 ? "L3+R3" : "Off",
+             C.overlayMode == 2 ? "Plain" : C.overlayMode == 1 ? "Layered" : "Auto");
         static const char *const ag[] = { "Low", "Normal", "High" };
-        LOGI("Bot skill: %s (BotSkill=%d; F7 menu \"Bot skill\"). Survival (Normal): PerkWaitSeconds=%d StarSaveHealth=%d%%.", C.botSkill ? "Normal (the new brain)" : "Easy (the v1.0 bots)", C.botSkill, C.perkWaitSec, C.starSavePct);
+        LOGI("Bot skill: %s (BotSkill=%d; F7 menu \"Bot skill\"). Survival (Normal): PerkWaitSeconds=%d StarSaveHealth=%d%%. v1.4: FullHealLifePercent=%d BloodthirstSkipFood=%d StarSaveOnly=%d BotsAdvanceWhenPlayersDown=%d.",
+             C.botSkill ? "Normal (the new brain)" : "Easy (the v1.0 bots)", C.botSkill, C.perkWaitSec, C.starSavePct,
+             C.fullHealLifePct, C.bloodthirstSkipFood, C.starSaveOnly, C.botsAdvanceWhenPlayersDown);
         LOGI("Fighting: aggression P2 %s P3 %s P4 %s; specials %d (offensive >= %d%% life, defensive >= %d%%), star moves %d (%s), back attack %s, "
-             "pickups %d (food below %d%%, money/weapons after a %d s head start for players), grabs %d, break objects %d, jump attacks %d, weapon throws %d, friendly-fire retaliation %d, retreat below %d%%; P1 watch log every %d ms",
+             "pickups %d (food below %d%%, full heals <= %d%%, money/stars %d s, weapons %d s head start), grabs %d, break objects %d, jump attacks %d, weapon throws %d, friendly-fire retaliation %d, retreat below %d%%; P1 watch log every %d ms",
              ag[C.botAggr[0]], ag[C.botAggr[1]], ag[C.botAggr[2]], C.useSpecials, C.specialMinLifePct, C.defSpecialMinLifePct, C.useStars,
              C.starMode == 2 ? "Y+B" : C.starMode == 0 ? "auto: the game's control option, else RB" : "button", C.backAttack == 0 ? "off" : C.backAttack == 2 ? "back+X" : "RT",
-             C.usePickups, C.foodLifePct, C.itemHeadStartMs / 1000, C.useGrabs, C.breakObjects, C.jumpAttacks, C.weaponThrows, C.friendlyRetaliate, C.retreatLifePct, C.p1WatchMs);
+             C.usePickups, C.foodLifePct, C.fullHealLifePct, C.itemHeadStartMs / 1000, C.weaponHeadStartMs / 1000, C.useGrabs, C.breakObjects, C.jumpAttacks, C.weaponThrows, C.friendlyRetaliate, C.retreatLifePct, C.p1WatchMs);
         for (int i = 0; i < NBOT; i++) { char nm[32]; snprintf(nm, sizeof nm, "SoR4Bots P%d", i + 2); brain_init_detached(&g_brains[i], i, nm); }
     } else if (reason == DLL_PROCESS_DETACH) {
         /* No waits, no locks, no CRT here (loader lock held; at process exit other threads are

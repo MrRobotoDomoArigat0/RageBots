@@ -21,7 +21,17 @@ Get the ready-made zip (`RageBots-v1.3.zip`) from the **Releases** page of this 
 `SDL2.dll`, the official `SDL2_real.dll`, the default `SoR4Bots.ini` and a plain-text README. You only need to
 build from source if you want to change the mod.
 
-## What's new in v1.3
+## What's new in v1.4
+
+- **Shorter weapon wait:** `WeaponHeadStartSec` defaults to `5` (was `10`).
+- **Survival post-perk weapon grab (Normal):** ~2.5 s after a bot picks up a perk, it looks for the nearest safe weapon across a wider range before heading to the portal. Players still always lead into the portal while alive.
+- **Full-heal threshold (Normal):** `FullHealLifePercent=60` skips full-heal food when life is above 60%.
+- **Bloodthirst food rule:** `BloodthirstSkipFood=1` makes bots with Bloodthirst skip food and food reservation.
+- **Stars only as a save:** `StarSaveOnly=0` (set `1` to apply `StarSaveHealth` saving in every mode and both skills).
+- **Advance when every human is down:** `BotsAdvanceWhenPlayersDown=1` fixes the Arcade/stage softlock when all humans are dead.
+- **Steam Deck / Proton menu fixes:** `MenuCombo=Back+Start` (`Back+Start`, `L3+R3`, `Off`), `OverlayMode=Auto` (`Auto`, `Layered`, `Plain`), relaxed Wine focus check, and detailed menu/focus/overlay logging.
+
+## What was new in v1.3
 
 - **Stuck on walls fix (Easy and Normal):** a general watchdog in the walking code. When a bot holds a direction but
   hasn't moved for 0.9 s it steps 1.5 lanes in depth, then hops, then gives that goal up for 3 s (an item it can't

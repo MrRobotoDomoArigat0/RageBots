@@ -21,6 +21,7 @@ typedef struct {
     int startActive, attachDelayMs, attachOnF7, reorderLatePads, settleMs;
     /* [Input] */
     int legacyDrivers, hideDuplicatePads;
+    int menuCombo;                       /* v1.4: [Input] MenuCombo: 0 = Off, 1 = Back+Start (default), 2 = L3+R3 */
     /* [Brain] */
     int fallbackTest, retreatMaxMs, menuConfirmMs, menuConfirmMaxTaps, focusGraceMs, resumeGraceMs;
     int smart, attackButton, jumpButton, specialButton, useSpecials, specialMinLifePct, retreatLifePct;
@@ -37,6 +38,10 @@ typedef struct {
     int friendlyRetaliate;               /* m7.4: FriendlyRetaliate (friendly fire on: a bot hits a human back once per hit taken) */
     int weaponThrows;                    /* m7.2: WeaponThrows (throw held melee weapons at range / before they break) */
     int perkWaitSec, starSavePct;        /* v1.2: [Brain] PerkWaitSeconds (Survival perks, Normal), StarSaveHealth (Survival star saving, Normal) */
+    int fullHealLifePct;                 /* v1.4: [Brain] FullHealLifePercent (default 60; 0 = off; Normal skips full heals above this) */
+    int bloodthirstSkipFood;             /* v1.4: [Brain] BloodthirstSkipFood (default 1; bot with Bloodthirst skips food and reserve) */
+    int starSaveOnly;                    /* v1.4: [Brain] StarSaveOnly (default 0; 1 = apply star saving in all modes and skills) */
+    int botsAdvanceWhenPlayersDown;      /* v1.4: [Brain] BotsAdvanceWhenPlayersDown (default 1; walk forward when all humans are down) */
     int botSkill;                        /* v1.1 (m8): [Brain] BotSkill 0 = Easy (the v1.0 bots, unchanged), 1 = Normal (sor4mania.inc; called Mania internally) */
     /* [TestBrain] (also the fallback when the game state can't be read) */
     int joinButton, joinPresses, testAttackButton, attackIntervalMs, walkMs, jumpEvery;
@@ -44,5 +49,6 @@ typedef struct {
     int dumpState, dumpEveryNFrames, brainLogMs, p1WatchMs;   /* m6: P1 watch line every N ms (0 = off) */
     /* [Display] v1.1 stage 3 */
     int forceBorderless;                 /* ForceBorderless=1: the game's exclusive fullscreen request becomes borderless (desktop) fullscreen, so the F7 overlay can show */
+    int overlayMode;                     /* v1.4: [Display] OverlayMode: 0 = Auto (layered on Windows, plain under Wine/fallback), 1 = Layered, 2 = Plain */
 } Config;
 extern Config C;

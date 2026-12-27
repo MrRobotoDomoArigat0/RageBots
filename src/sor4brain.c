@@ -753,14 +753,14 @@ const char *const k_dec_names[D_COUNT] = { "combo", "launcher", "blitz", "back a
     "grenade avoided", "run", "dash", "pogo", "juggle", "pull (fwd+Y)", "double grab", "stun grenade", "retreat",
     "unreachable", "detour", "shield: flank", "shield: grab", "jump attack", "breakable", "money", "chain kept",
     "jump-in", "air attack", "jump-cancel combo", "air special", "crowd jump kick", "anti-air: jumps paused", "made way for P1",
-    "breakable: lined up", "breakable: missed, re-aligning", "food left for a lower bot", "spread: other side", "enemy down: waiting", "jump slam: cleared its landing spot", "shield", "trap: no-walk zone", "not released: hanging back", "explosive barrel", "off the floor: not chased", "robot part", "robot leg up: keeping out", "retaliate", "stuck: walking around",
+    "breakable: lined up", "breakable: missed, re-aligning", "food left for a lower bot", "spread: other side", "enemy down: waiting", "jump slam: cleared its landing spot", "shield", "trap: no-walk zone", "not released: hanging back", "explosive barrel", "off the floor: not chased", "robot part", "robot leg up: keeping out", "retaliate", "stuck: walking around", "advance (players down)",
     "normal: one side", "normal: back to the wall", "normal: special follow-up", "normal: step away after special", "normal: dragon wing panic",
     "normal: off its row", "normal: grand upper (spaced)", "normal: grand upper catch", "normal: throw", "normal: forward special combo", "normal: push to edge",
     "normal: air special",
     "normal: out of a heavy's lane", "normal: out of a flying object's path", "normal: diagonal approach", "normal: baiting a heavy", "normal: low-life retreat", "normal: unstacking",
     "normal: forward special (gap closer / pull)", "normal: out of a leap landing", "normal: hovering pipe", "normal: trap zone from the hit source", "normal: pickup in a trap zone", "normal: green health lock",
     "normal: survival perk", "normal: survival portal", "normal: star kept (survival)",
-    "normal: varied string" };
+    "normal: varied string", "normal: survival post-perk weapon" };
 /* m5: escalating "can't reach it" memory (caged prisoners, enemies behind a fence, objects out of the walkable area) */
 static int unreach_find(const BotBrain *b, uint32_t uid) { for (int i = 0; i < 12; i++) if (b->unreach[i].uid == uid && uid) return i; return -1; }
 static int unreach_now(const BotBrain *b, uint32_t uid, uint64_t now) { int i = unreach_find(b, uid); return i >= 0 && now < b->unreach[i].until; }
@@ -848,8 +848,24 @@ static void used_special(BotBrain *b, float lifePct, float banked, uint64_t now)
 static int star_ok(const BotBrain *b, int stars, uint64_t now) { return C.useStars && stars > 0 && (!b->lastStar || now - b->lastStar > 8000); }
 /* v1.2 (Normal, Survival only): keep the star for when it saves us: used only at or below StarSaveHealth, or when
    surrounded (enemies on both sides, 3+ near); the held / juggled emergencies are not affected. Arcade unchanged. */
+static int ps_has_bloodthirst(const World *w, int slot) {
+    if (slot < 0 || slot >= w->nps) return 0;
+    const PlayerStateInfo *ps = &w->ps[slot];
+    if (ps->hasBloodthirst) return 1;
+    for (int i = 0; i < ps->nBonuses && i < 64; i++) {
+        const char *t = state_bonus_title(ps->bonuses[i]);
+        if (t && (strstr(t, "LIFEREGEN") || strstr(t, "Bloodthirst") || strstr(t, "BLOODTHIRST"))) return 1;
+    }
+    return 0;
+}
+static int is_full_heal_food(const Pick *p, const Chr *me) {
+    if (p->kind != PK_FOOD) return 0;
+    if (p->lifeGain >= 80.0f) return 1;
+    if (me && me->maxLife > 0.0f && p->lifeGain >= me->maxLife * 0.75f) return 1;
+    return 0;
+}
 static int star_saving(BotBrain *b, const World *w, float lifePct, int nearCount, int nearFront, int nearBehind, uint64_t now, const char *why) {
-    if (C.botSkill != 1 || !w->survActive) return 0;
+    if (!C.starSaveOnly && (C.botSkill != 1 || !w->survActive)) return 0;
     if (lifePct <= (float)C.starSavePct) return 0;
     if (nearFront >= 1 && nearBehind >= 1 && nearCount >= 3) return 0;
     if (!b->starSaveNoteAt || now - b->starSaveNoteAt > 10000) { b->starSaveNoteAt = now;
@@ -1386,13 +1402,19 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
 
     /* P1 = first slot whose controller is not a bot's */
     const Chr *p1 = NULL; float humanNeed = 1000.0f;
+    int nHumSlots = 0, nHumAlive = 0;
     for (int s = 0; s < w->nslot; s++) {
         if (s == b->playerSlot || w->slot[s].ctrl < 0 || brain_ctrl_is_bot(all, nall, w->slot[s].ctrl)) continue;
+        nHumSlots++;
         const Chr *h = slot_fighter(w, s);
         if (!h) continue;
         if (!p1) p1 = h;
-        if (h->life > 0 && h->state != CS_STANDDIE && life_pct(h) < humanNeed) humanNeed = life_pct(h);
+        if (h->life > 0 && h->state != CS_STANDDIE) {
+            nHumAlive++;
+            if (!(C.bloodthirstSkipFood && ps_has_bloodthirst(w, s)) && life_pct(h) < humanNeed) humanNeed = life_pct(h);
+        }
     }
+    int allHumDown = nHumSlots > 0 && nHumAlive == 0;
     float anchorX = p1 ? p1->pos.x : w->haveCam ? w->cam.x : me->pos.x;
     float anchorZ = p1 ? p1->pos.z : me->pos.z;
     /* m6: watch P1 (position, velocity, facing, stick, attacks) to stay out of the way */
@@ -1413,7 +1435,7 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
         }
     }
 
-    if (survival_perks(b, all, nall, w, me, range, now, o)) return;   /* v1.2 Survival perks / portal (Normal only) */
+    if (survival_perks(b, all, nall, w, me, range, lane, screenW, now, o)) return;   /* v1.2 Survival perks / portal + v1.4 post-perk weapon (Normal only) */
 
     /* ---- enemies ---- */
     const Chr *tgt = NULL, *incoming = NULL, *behind = NULL, *bossNear = NULL; float bestScore = 1e30f, inBest = 1e30f, bhBest = 1e30f;
@@ -1486,11 +1508,20 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
         s_walkLo = w->cam.x - screenW * 0.5f + margin; s_walkHi = w->cam.x + screenW * 0.5f - margin;
     }
     if (w->haveWall && w->leftWallX + range * 0.4f > s_walkLo) s_walkLo = w->leftWallX + range * 0.4f;   /* m6.5: never against the left wall */
+    /* v1.4: BotsAdvanceWhenPlayersDown: when every human is down and no enemies remain for 3 s, drop P1 anchor so bots can trigger the stage exit */
+    int advancingDown = 0;
+    if (C.botsAdvanceWhenPlayersDown && allHumDown && !w->survActive && !tgt) {
+        if (!b->advSince) b->advSince = now;
+        if (now - b->advSince >= 3000) advancingDown = 1;
+    } else { b->advSince = 0; b->advNoted = 0; }
     float camLo = s_walkLo, camHi = s_walkHi; int pdir = 0;
-    if (!tgt && p1) {
+    if (!tgt && p1 && !advancingDown) {
         pdir = fabsf_(b->p1Vx) > 0.5f ? sgn(b->p1Vx) : p1->facing;
         if (pdir >= 0) { if (anchorX + range < s_walkHi) s_walkHi = anchorX + range; }
         else { if (anchorX - range > s_walkLo) s_walkLo = anchorX - range; }
+        if (s_walkLo > s_walkHi) s_walkLo = s_walkHi;
+    } else if (advancingDown && w->haveCam) {
+        s_walkHi = w->cam.x + screenW * 0.48f;
         if (s_walkLo > s_walkHi) s_walkLo = s_walkHi;
     }
 
@@ -1688,7 +1719,7 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
         if (bossNear && fabsf_(bossNear->pos.z - me->pos.z) < lane * 1.5f) why = "boss close";
         else if (nearCount >= 4) why = "big crowd";
         else if (lifePct < 30 && nearCount >= 2) why = "emergency";
-        else if (C.botSkill == 1 && w->survActive && lifePct <= (float)C.starSavePct && nearCount >= 1) why = "saving itself (survival)";   /* v1.2 */
+        else if ((C.starSaveOnly || (C.botSkill == 1 && w->survActive)) && lifePct <= (float)C.starSavePct && nearCount >= 1) why = C.starSaveOnly ? "saving itself (StarSaveOnly)" : "saving itself (survival)";   /* v1.2 / v1.4 */
         if (why && star_saving(b, w, lifePct, nearCount, nearFront, nearBehind, now, why)) why = NULL;   /* v1.2 */
         if (why) { do_star(b, now); note(b, D_STAR, "%s (%d near, %d star(s), life %.0f%%)", why, nearCount, stars, lifePct); seq_run(b, now, o); WHY("star move: %s", why); return; }
     }
@@ -1745,8 +1776,9 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
     /* ---- 6. pickups ---- */
     if (C.usePickups) {
         /* v1.2 Normal: if missing some health (<95%), eat when safe food covers everyone hurt or in Survival after the wave clears */
+        int myBloodthirst = C.bloodthirstSkipFood && ps_has_bloodthirst(w, b->playerSlot);
         int foodSurplus = 0;
-        if (C.botSkill == 1 && C.foodLifePct > 0 && lifePct < 95.0f) {
+        if (C.botSkill == 1 && C.foodLifePct > 0 && lifePct < 95.0f && !myBloodthirst) {
             int safeFood = 0, hurtPlayers = 0, humanNeedCount = 0, lowerBots = 0;
             for (int i = 0; i < w->npk; i++) {
                 const Pick *q = &w->pk[i];
@@ -1762,7 +1794,7 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
                 for (int s = 0; s < w->nslot; s++) {
                     if (s == b->playerSlot || w->slot[s].ctrl < 0 || brain_ctrl_is_bot(all, nall, w->slot[s].ctrl)) continue;
                     const Chr *h = slot_fighter(w, s);
-                    if (h && h->life > 0 && h->state != CS_STANDDIE) {
+                    if (h && h->life > 0 && h->state != CS_STANDDIE && !(C.bloodthirstSkipFood && ps_has_bloodthirst(w, s))) {
                         float hp = life_pct(h);
                         if (hp < 95.0f) { hurtPlayers++; humanNeedCount += (hp < 55.0f ? 2 : 1); }
                     }
@@ -1772,6 +1804,7 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
                     if (ob == b || !ob->identified || ob->playerSlot < 0) continue;
                     const Chr *oc = slot_fighter(w, ob->playerSlot);
                     if (!oc || oc->life <= 0 || oc->state == CS_STANDDIE) continue;
+                    if (C.bloodthirstSkipFood && ps_has_bloodthirst(w, ob->playerSlot)) continue;
                     float op = life_pct(oc);
                     if (op < 95.0f) {
                         hurtPlayers++;
@@ -1807,13 +1840,15 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
                 }
                 continue;
             }
-            if (p->kind == PK_FOOD && (lifePct < (float)C.foodLifePct || foodSurplus)) {
+            if (p->kind == PK_FOOD && !myBloodthirst && (lifePct < (float)C.foodLifePct || foodSurplus)) {
+                if (C.botSkill == 1 && C.fullHealLifePct > 0 && is_full_heal_food(p, me) && lifePct > (float)C.fullHealLifePct) continue;   /* v1.4 FullHealLifePercent */
                 /* m6: only the lowest-life bot goes for food; the others leave it (unless Normal has surplus food) */
                 const BotBrain *lower = NULL; float lowerPct = 0;
                 if (!foodSurplus) {
                     for (int k = 0; k < nall; k++) {
                         const BotBrain *ob = &all[k];
                         if (ob == b || !ob->identified || ob->playerSlot < 0) continue;
+                        if (C.bloodthirstSkipFood && ps_has_bloodthirst(w, ob->playerSlot)) continue;
                         const Chr *oc = slot_fighter(w, ob->playerSlot);
                         if (!oc || oc->life <= 0 || oc->state == CS_STANDDIE) continue;
                         float op = life_pct(oc);
@@ -2166,6 +2201,15 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
     }
     if (!tgt) {
         b->targetUid = 0; b->breakUid = 0;
+        if (advancingDown) {
+            if (!b->advNoted) { b->advNoted = 1; note(b, D_ADVANCE, "every human is down and no enemies for 3 s: walking forward to advance the stage"); }
+            float gx = w->haveCam ? w->cam.x + screenW * 0.45f : me->pos.x + range * 3.0f;
+            float gz = me->pos.z;
+            set_mode(b, M_FOLLOW, now, "advance: players down");
+            walk_to(b, me, gx, gz, range * 0.2f, lane * 0.6f, o);
+            WHY("advance: every human down, moving forward to (%.1f, %.1f)", gx, gz);
+            return;
+        }
         /* m6: trail P1: behind it (opposite to where it is heading / facing), staggered lanes, never parked in front */
         int dir = fabsf_(b->p1Vx) > 0.5f ? sgn(b->p1Vx) : p1 ? p1->facing : 0;
         if (!dir) dir = 1;
