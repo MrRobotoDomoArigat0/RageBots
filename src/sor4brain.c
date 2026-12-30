@@ -497,6 +497,87 @@ static void cs_done(BotBrain *b, const char *why) {
     b->cs.phase = CSP_DONE;
     LOGI("%s: character select done: %s.", b->name, why);
 }
+/* v1.4b: per-bot alternate moves. While this bot's special-moves list is open (alternateMoveConfirmed == 0),
+ * and only if one of its PnAlt* keys is not Keep, walk the list with the bot's own pad:
+ *   up/down to the row, check moveEntryId, right = Alt / left = Default, check the flag, then A exactly once.
+ * Locked (progress < unlockAt) or missing moves are skipped and logged. Any mismatch gives up and confirms
+ * the list as it is (the old behavior). B is never pressed here. Returns 1 if it pressed or is waiting. */
+static const char *const k_altName[5] = { "blitz", "neutral", "forward", "air", "star" };
+static int alt_give_up(BotBrain *b, const char *why) {
+    b->cs.altRun = 3;
+    LOGI("%s: alt moves: %s; confirming the special moves as they are.", b->name, why);
+    return 0;
+}
+static int alt_choose(BotBrain *b, const World *w, int p, int just, uint64_t now, PadOut *o) {
+    CsDrive *c = &b->cs; int bi = b->index;
+    if (bi < 0 || bi > 2 || p < 1 || p > 3) return 0;          /* never a human's slot, never P1 */
+    int any = 0; for (int k = 0; k < 5; k++) if (C.botAlt[bi][k]) any = 1;
+    if (!any) return 0;
+    if (c->altRun == 2) {                                       /* choices made: A exactly once */
+        if (c->altTapped) { LOGI("%s: alt moves: special-moves list still open after one A; not pressing again.", b->name); c->altRun = 3; cs_done(b, "alt moves chosen; list still open after one A"); return 1; }
+        c->altTapped = 1; cs_press(c, CSB_A, w->cs[p].altConfirmed, now); cs_out(CSB_A, o);
+        LOGI("%s: alt moves: confirming the special moves (A, once).", b->name);
+        WHY("character select: confirming the special moves");
+        return 1;
+    }
+    if (c->altRun == 3) return 0;
+    const typeof(w->cs[p]) *cs = &w->cs[p];
+    if (!cs->altHave || cs->altFirst < 0) return c->altRun ? alt_give_up(b, "the special-moves list is not readable") : (c->altRun = 3, 0);
+    int row = cs->altMove, first = cs->altFirst;
+    if (row < first || row > first + 4) { char d[96]; snprintf(d, sizeof d, "highlighted row %d is not in this slot's list (%d..%d)", row, first, first + 4); return alt_give_up(b, d); }
+    if (!c->altRun) { c->altRun = 1; c->altK = 0; c->altStage = 0; c->altPresses = 0; c->altDpad = 0; c->altStuck = 0; LOGI("%s: alt moves: choosing in the special-moves list (row %d, first row %d).", b->name, row, first); }
+    /* result of the previous press */
+    if (csb_dir(just) >= 0) {
+        int dk = csb_dir(just);
+        if (dk == 0 || dk == 1) {                               /* up/down */
+            if (row == c->altBefore) {
+                if (!c->altDpad && ++c->altStuck <= 1) c->altDpad = 1;
+                else return alt_give_up(b, "up/down did not move the highlighted row");
+            } else {
+                c->altStuck = 0;
+                int want = first + c->altK;
+                if ((want > c->altBefore && row < c->altBefore) || (want < c->altBefore && row > c->altBefore)) return alt_give_up(b, "the highlighted row moved the wrong way");
+            }
+        } else if (c->altStage == 1) {                          /* left/right */
+            int f = cs->altFlag[c->altK];
+            if (f != c->altWant) {
+                if (!c->altDpad && f == (c->altWant ? 0 : 1) && row == first + c->altK) c->altDpad = 1;
+                else { char d[96]; snprintf(d, sizeof d, "%s did not switch to %s", k_altName[c->altK], c->altWant ? "Alt" : "Default"); return alt_give_up(b, d); }
+            } else {
+                LOGI("%s: alt moves: %s set to %s.", b->name, k_altName[c->altK], c->altWant ? "Alt" : "Default");
+                c->altStage = 0; c->altK++; c->altDpad = 0;
+            }
+        }
+    }
+    for (; c->altK < 5; ) {
+        int k = c->altK, want = C.botAlt[bi][k];
+        if (!want) { c->altK++; c->altStage = 0; continue; }
+        int need = cs->altNeed[k], prog = cs->altProgress, f = cs->altFlag[k];
+        if (need < 0) { LOGI("%s: alt moves: %s is not available for this character; skipped.", b->name, k_altName[k]); c->altK++; c->altStage = 0; continue; }
+        if (prog < need) { LOGI("%s: alt moves: %s is locked (progress %d, unlocks at %d); skipped.", b->name, k_altName[k], prog, need); c->altK++; c->altStage = 0; continue; }
+        int wf = want == 2 ? 1 : 0;
+        if (c->altStage == 0 && f == wf) { LOGI("%s: alt moves: %s already %s.", b->name, k_altName[k], wf ? "Alt" : "Default"); c->altK++; continue; }
+        if (f != 0 && f != 1) return alt_give_up(b, "a move setting is not readable");
+        if (c->altPresses >= 24) return alt_give_up(b, "too many presses");
+        int target = first + k, what;
+        if (row != target) {
+            if (c->altStage == 1) return alt_give_up(b, "the highlighted row changed while switching a move");
+            what = row < target ? CSB_DOWN : CSB_UP;
+        } else {
+            c->altStage = 1; c->altWant = wf;
+            what = wf ? CSB_RIGHT : CSB_LEFT;
+        }
+        if (c->altDpad) what += CSB_DUP - CSB_UP;
+        c->altPresses++; c->altBefore = row;
+        cs_press(c, what, row, now); cs_out(what, o);
+        WHY("character select: alt moves, pressing %s", k_csb[what]);
+        return 1;
+    }
+    c->altRun = 2;
+    LOGI("%s: alt moves: done (flags blitz=%d neutral=%d forward=%d air=%d star=%d).", b->name, cs->altFlag[0], cs->altFlag[1], cs->altFlag[2], cs->altFlag[3], cs->altFlag[4]);
+    return alt_choose(b, w, p, CSB_NONE, now, o);
+}
+
 /* 1 = output set (outKind charsel), 0 = nothing to press */
 static int cs_drive(BotBrain *b, const World *w, uint64_t now, PadOut *o) {
     CsDrive *c = &b->cs; int p = b->playerSlot;
@@ -509,7 +590,7 @@ static int cs_drive(BotBrain *b, const World *w, uint64_t now, PadOut *o) {
         if (t < hold + settle) { WHY("character select: waiting after %s", k_csb[c->pressing]); return 1; }
     }
     int just = c->pressing; c->pressing = CSB_NONE;
-    if (csb_dir(just) >= 0) cs_moved(just, c->before, cur, b->name);
+    if (csb_dir(just) >= 0 && !(c->phase == CSP_ALT && c->altRun)) cs_moved(just, c->before, cur, b->name);   /* v1.4b: alt-list steps are not roster moves */
     if (!c->startAt) c->startAt = now;
     if (now - c->startAt < 400) { WHY("character select: settling"); return 1; }
     switch (c->phase) {
@@ -584,6 +665,7 @@ static int cs_drive(BotBrain *b, const World *w, uint64_t now, PadOut *o) {
     case CSP_ALT:
         if (val <= 0) { cs_done(b, "no longer confirmed"); return 1; }
         if (alt != 0) { cs_done(b, alt > 0 ? "special moves confirmed" : "special-moves state unknown; not pressing A again"); return 1; }
+        if (alt_choose(b, w, p, just, now, o)) return 1;   /* v1.4b */
         if (just == CSB_A) c->altTaps++;
         if (c->altTaps >= 2) { cs_done(b, "special-moves menu still open after 2 taps; stopping"); return 1; }
         cs_press(c, CSB_A, alt, now); cs_out(CSB_A, o);
@@ -2329,9 +2411,10 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
     if (C.botSkill == 1 && mania_dive(b, &mc, w, me, pf, tgt, side, facing, shFront, adx, adz, lifePct, banked, camLo, camHi, now, o)) return;   /* v1.1 Normal (Mania) */
     if (C.botSkill == 1 && mania_fwd(b, &mc, w, me, pf, tgt, side, facing, shFront, adx, adz, lifePct, banked, camLo, camHi, now, o)) return;   /* v1.1 stage 4 Normal: per-character forward special */
     if (C.botSkill == 1 && mania_gap(b, &mc, w, me, pf, tgt, side, facing, shFront, adx, adz, camLo, camHi, now, o)) return;   /* v1.1 Mania */
+    if (opener_blitz(b, &mc, w, me, pf, tgt, side, facing, shFront, adx, adz, camLo, camHi, now, o)) return;   /* v1.4b Normal: PnOpener=Blitz */
     /* mid range: close the gap with a move */
     if (adz <= lane * 0.8f && adx > range * 1.3f && adx < range * 3.0f && !state_is_down(tgt->state) && facing &&
-        tgt->pos.x > camLo && tgt->pos.x < camHi) {          /* m6.2: no lunges into the screen-edge margin */
+        tgt->pos.x > camLo && tgt->pos.x < camHi && !opener_hold(b, &mc, pf, tgt)) {          /* m6.2: no lunges into the screen-edge margin; v1.4b: blitz opener walks to blitz range instead */
         const char *what = NULL;
         if (pf->fwdSpecial && special_ok(b, 0, lifePct, now) && now - b->lastFwdSpecial > 6000) {
             GO(18, side, 1, { 90, F, 0, SB_Y }, { 550, 0, 0, 0 }); b->lastFwdSpecial = now; used_special(b, lifePct, banked, now);
@@ -2383,6 +2466,12 @@ static void fight(BotBrain *b, BotBrain *all, int nall, const World *w, const Ch
         }
         if (now < b->flankUntil && b->shieldUid == tgt->uid) { goalX = tgt->pos.x + side * range * 0.7f; if (adx < range * 1.2f) goalZ = tgt->pos.z + (dz > 0 ? -1.0f : 1.0f) * lane * 2.5f; }
         if (C.botSkill == 1 && !(now < b->flankUntil && b->shieldUid == tgt->uid)) mania_goal(b, &mc, w, all, nall, me, tgt, lifePct, camLo, camHi, &goalX, &goalZ, now);   /* v1.1 Normal (stage 3: heavies, diagonal, unstacking) */
+        if (opener_hold(b, &mc, pf, tgt) && adx > range * 1.0f && !(now < b->flankUntil && b->shieldUid == tgt->uid)) {   /* v1.4b: stop at blitz range */
+            float blLo, blHi; opener_band(b, &blLo, &blHi);
+            float mid = (blLo + blHi) * 0.5f; if (mid < 1.2f) mid = 1.2f;
+            float gx = tgt->pos.x - side * range * mid;
+            goalX = gx;   /* hold at the middle of the blitz band, on our side */
+        }
         if (now < b->detourUntil) {     /* m5: walking around an obstacle */
             walk_to(b, me, b->detourX, b->detourZ, range * 0.15f, lane * 0.4f, o);
             WHY("approach uid %u: walking around an obstacle (to %.1f, %.1f)", tgt->uid, b->detourX, b->detourZ);

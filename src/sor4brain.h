@@ -72,6 +72,9 @@ typedef struct {
     int doneLogged;
     /* m7 live mode (F7 menu open at character select): follow the menu's pick without confirming */
     int liveTarget, liveColor, navRounds, unconfTries, liveLogged; uint64_t retryAt;
+    /* v1.4b: choosing alternate moves in the special-moves list before confirming it */
+    int altRun;        /* 0 not started, 1 choosing, 2 done choosing (confirm once), 3 gave up (confirm as before) */
+    int altK, altStage, altPresses, altDpad, altStuck, altBefore, altWant, altTapped;
 } CsDrive;
 
 typedef struct {

@@ -214,6 +214,21 @@ static void load_config(void) {
         swprintf(k, 32, L"P%dColor", i + 2); GetPrivateProfileStringW(L"Bots", k, L"Default", buf, 128, ini);
         C.botColor[i] = _wcsicmp(buf, L"Auto") && _wcsicmp(buf, L"Default") ? clampi(_wtoi(buf), 0, 64) : 0;   /* m7.1: "Default" (old inis: "Auto") */
     }
+    /* v1.4b: per-bot alternate moves and opener (missing or unknown values keep the old behavior) */
+    {
+        static const wchar_t *const altKey[5] = { L"AltBlitz", L"AltNeutral", L"AltForward", L"AltAir", L"AltStar" };
+        for (int i = 0; i < 3; i++) {
+            wchar_t k[32];
+            for (int m = 0; m < 5; m++) {
+                swprintf(k, 32, L"P%d%ls", i + 2, altKey[m]);
+                GetPrivateProfileStringW(L"Bots", k, L"Keep", buf, 128, ini);
+                C.botAlt[i][m] = !_wcsicmp(buf, L"Alt") ? 2 : !_wcsicmp(buf, L"Default") ? 1 : 0;
+            }
+            swprintf(k, 32, L"P%dOpener", i + 2);
+            GetPrivateProfileStringW(L"Bots", k, L"Jab", buf, 128, ini);
+            C.botOpener[i] = !_wcsicmp(buf, L"Blitz") ? 1 : 0;
+        }
+    }
     /* m7 sequential locking: P3 needs P2 ON, P4 needs P3 ON (an older ini could say otherwise) */
     for (int i = 1; i < 3; i++) if (C.botOn[i] && !C.botOn[i - 1]) { C.botOn[i] = 0; C.botNormalized |= 1 << i; }
     C.overlay = GetPrivateProfileIntW(L"Debug", L"Overlay", 1, ini) != 0;

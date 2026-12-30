@@ -29,6 +29,8 @@ typedef struct {
     int comboHits, comboTapMs, comboPauseMs;
     /* m4 */
     int botAggr[3];                                       /* [Bots] PnAggression: 0 Low, 1 Normal, 2 High */
+    int botAlt[3][5];                                     /* v1.4b: [Bots] PnAltBlitz/Neutral/Forward/Air/Star: 0 Keep, 1 Default, 2 Alt */
+    int botOpener[3];                                     /* v1.4b: [Bots] PnOpener: 0 Jab (as before), 1 Blitz (Normal only) */
     int defSpecialMinLifePct, starButton, starMode;       /* starMode 0 = auto (game's control option), 1 = StarButton, 2 = Y+B */
     int backAttack;                                       /* 0 off, 1 RT, 2 back+X */
     int useStars, usePickups, useGrabs, foodLifePct;

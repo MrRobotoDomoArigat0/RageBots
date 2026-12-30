@@ -990,6 +990,167 @@ static int screen_info(uintptr_t sm, char *top, size_t n) {
     return size;
 }
 static uintptr_t cell_obj(const uint8_t *cell) { return cell ? cell_object(cell) : 0; }
+/* v1.5 log-only test: character select alt-move state. Read-only; never writes to the game or presses input. */
+#define ALT_UD MG_ "PlayerUserData"
+static struct {
+    int ready, move, progress, flags[5];
+    int first, current, entries, sub, up, down, highlighted;
+    int moves[5], names, points;
+} AL;
+
+static int al_int(uintptr_t o, int off) {
+    int32_t v;
+    return o && off >= 0 && rd(o + (uintptr_t)off, &v, 4) ? v : -999;
+}
+static int al_byte(uintptr_t o, int off) {
+    uint8_t v;
+    return o && off >= 0 && rd(o + (uintptr_t)off, &v, 1) ? v : -1;
+}
+static int al_array_int(uintptr_t o, int off, int i) {
+    uintptr_t a = o && off >= 0 ? rp(o + (uintptr_t)off) : 0;
+    int n = a ? al_int(a, 8) : -1;
+    return a && i >= 0 && n > 0 && n <= 256 && i < n ? al_int(a, 16 + 4 * i) : -999;
+}
+static void al_init(void) {
+    static const char *const an[5] = { "alternativeBlitz", "alternativeNeutralSpecial", "alternativeForwardSpecial", "alternativeAirSpecial", "alternativeStarMove" };
+    static const char *const mn[5] = { "blitz", "neutralSpecial", "forwardSpecial", "airSpecial", "starMove" };
+    AL.move = fld(ALT_UD, "moveEntryId", 0);
+    AL.progress = fld(ALT_UD, "altMovesProgressionForCurrentCharacter", 0);
+    for (int k = 0; k < 5; k++) {
+        AL.flags[k] = fld(ALT_UD, an[k], 0);
+        AL.moves[k] = fld(MG_ "MetaGameConfigData+PlayableCharacter", mn[k], 0);
+    }
+    AL.first = fld(MG_ "CharacterSelectionScreen", "subMenuFirstId", 0);
+    AL.current = fld(MG_ "CharacterSelectionScreen", "currentAltMovesPlayable", 0);
+    AL.entries = fld(MG_ "MenuScreen", "menuEntryList", 0);
+    AL.sub = fld(MG_ "MenuEntry", "subMenuId", 0);
+    AL.up = fld(MG_ "MenuEntry", "menuUpId", 0);
+    AL.down = fld(MG_ "MenuEntry", "menuDownId", 0);
+    AL.highlighted = fld(MG_ "MenuEntry", "isHilighted", 0);
+    AL.names = fld(MG_ "MetaGameConfigData+AlternateMove", "nameArray", 0);
+    AL.points = fld(MG_ "MetaGameConfigData+AlternateMove", "pointsToUnlock", 0);
+    AL.ready = 1;
+}
+
+static void alt_log_changes(World *w, uintptr_t on) {
+    static char last[4][1200], lastRows[4][1800];
+    static int active;
+    uintptr_t mgs = on && g_onGlobal >= 0 && EE_MGS && O.mgs_menu >= 0 ? rp(on + g_onGlobal) : 0;
+    uintptr_t menu = obj_is(mgs, EE_MGS) ? rp(mgs + O.mgs_menu) : 0;
+    int isCs = menu && EE_MENU_CS && rp(menu) == (uintptr_t)EE_MENU_CS;
+    if (!isCs) {
+        if (active) {
+            LOGD("ALTLOG: left character select");
+            memset(last, 0, sizeof last); memset(lastRows, 0, sizeof lastRows);
+            active = 0;
+        }
+        return;
+    }
+    if (!AL.ready) al_init();
+    if (!active) { LOGD("ALTLOG: entered character select"); active = 1; }
+
+    uintptr_t screen = 0, entries = 0;
+    int entryCount = 0;
+    uintptr_t prog = cell_obj(g_progCell);
+    uintptr_t sm = prog && g_offMainMenu > 0 ? rp(prog + g_offMainMenu) : 0;
+    if (obj_is(sm, EE_SM) && O.sm_list >= 0) {
+        uintptr_t list = rp(sm + O.sm_list), h[3];
+        if (list && rd(list, h, 24) && h[1]) {
+            int size = (int)(int32_t)h[2];
+            if (size > 0 && size <= 64)
+                for (int j = size - 1; j >= 0; j--) {
+                    uintptr_t s = rp(h[1] + 16 + 8 * (uintptr_t)j);
+                    if (obj_is(s, EE_CSSCREEN)) { screen = s; break; }
+                }
+        }
+    }
+    if (screen && AL.entries >= 0) {
+        uintptr_t list = rp(screen + AL.entries), h[3];
+        if (list && rd(list, h, 24) && h[1]) {
+            int size = (int)(int32_t)h[2];
+            int cap = al_int(h[1], 8);
+            if (size >= 0 && size <= 4096 && cap >= size) { entries = h[1]; entryCount = size; }
+        }
+    }
+    uintptr_t sa = on && g_onSlots > 0 ? rp(on + g_onSlots) : 0;
+    int sn = sa ? al_int(sa, 8) : 0;
+    uintptr_t pa = O.mgs_players >= 0 ? rp(mgs + O.mgs_players) : 0;
+    uint16_t comp = 0;
+    uintptr_t pee = pa ? rp(pa) : 0;
+    if (!pee || !rd(pee, &comp, 2) || comp < 8 || comp > 512) pa = 0;
+    uintptr_t mainObj = cell_obj(g_mainCell);
+    uintptr_t cfg = mainObj && g_offCfgRef >= 0 ? rp(mainObj + g_offCfgRef + 8) : 0;
+    uintptr_t chars = obj_is(cfg, EE_MCD) && O.mc_chars >= 0 ? rp(cfg + O.mc_chars) : 0;
+    static const char *const labels[5] = { "blitz", "neutral", "forward", "air", "star" };
+
+    for (int i = 0; i < 4 && i < w->ncs; i++) {
+        uintptr_t s = sa && i < sn ? rp(sa + 16 + 8 * (uintptr_t)i) : 0;
+        uintptr_t ud = obj_is(s, EE_SLOT) && O.sl_user >= 0 ? rp(s + O.sl_user) : 0;
+        if (!obj_is(ud, EE_UD)) ud = 0;
+        const int playable = w->cs[i].playable, confirmed = w->cs[i].altConfirmed;
+        if (!ud || (al_int(s, O.sl_ctrl) < 0 && playable <= 0)) {
+            if (last[i][0] && strcmp(last[i], "empty")) {
+                LOGD("ALTLOG: P%d empty or unreadable", i + 1);
+                snprintf(last[i], sizeof last[i], "empty");
+                lastRows[i][0] = 0;
+            }
+            continue;
+        }
+        int ch = playable > 0 ? playable - 1 : -1;
+        uintptr_t pc = chars && ch >= 0 && ch < al_int(chars, 8) ? rp(chars + 16 + 8 * (uintptr_t)ch) : 0;
+        if (!obj_is(pc, EE_PC)) pc = 0;
+        char name[32] = "-";
+        if (pc) read_str(rp(pc + O.pc_name), name, sizeof name);
+        int f[5], ps[5] = { -1, -1, -1, -1, -1 }, need[5] = { -1, -1, -1, -1, -1 };
+        uintptr_t pe = pa && i < al_int(pa, 8) ? pa + 16 + (uintptr_t)i * comp : 0;
+        int progress = al_int(ud, AL.progress);
+        for (int k = 0; k < 5; k++) {
+            f[k] = al_byte(ud, AL.flags[k]);
+            if (pe && O.ps_alt[k] >= 0 && O.ps_alt[k] < comp) ps[k] = al_byte(pe, O.ps_alt[k]);
+            uintptr_t mv = pc && AL.moves[k] >= 0 ? rp(pc + AL.moves[k]) : 0;
+            uintptr_t names = mv && AL.names >= 0 ? rp(mv + AL.names) : 0;
+            if (names && al_int(names, 8) > 1) need[k] = al_int(mv, AL.points);
+        }
+        int first = al_array_int(screen, AL.first, i);
+        int move = al_int(ud, AL.move);
+        {   /* v1.4b: hand the alt-move fields to the brain (read-only) */
+            w->cs[i].altMove = move; w->cs[i].altFirst = first; w->cs[i].altProgress = progress;
+            for (int k = 0; k < 5; k++) { w->cs[i].altFlag[k] = f[k]; w->cs[i].altNeed[k] = need[k]; }
+            w->cs[i].altHave = ud && first >= 0 && move >= 0;
+        }
+        const char *open = confirmed < 0 ? "unknown" :
+            playable > 0 && confirmed == 0 && obj_is(s, EE_SLOT) ? "open" : "closed";
+
+        char line[1200];
+        snprintf(line, sizeof line,
+            "ALTLOG: P%d controller=%d slotType=%d character=%s(#%d) cursor=%d list=%s altConfirmed=%d "
+            "moveEntryId=%d firstRow=%d flags(blitz,neutral,forward,air,star)=%d,%d,%d,%d,%d "
+            "progress=%d unlockAt=%d,%d,%d,%d,%d playerState=%d,%d,%d,%d,%d",
+            i + 1, al_int(s, O.sl_ctrl), al_int(s, O.sl_type), name, ch, w->cs[i].cursor, open, confirmed,
+            move, first, f[0], f[1], f[2], f[3], f[4], progress,
+            need[0], need[1], need[2], need[3], need[4], ps[0], ps[1], ps[2], ps[3], ps[4]);
+        if (strcmp(line, last[i])) { LOGD("%s", line); snprintf(last[i], sizeof last[i], "%s", line); }
+
+        char rows[1800];
+        int current = al_array_int(screen, AL.current, i);
+        size_t used = (size_t)snprintf(rows, sizeof rows,
+            "ALTLOG: P%d rows first=%d currentAltMovesPlayable=%d:", i + 1, first, current);
+        for (int k = 0; k < 5; k++) {
+            int id = first >= 0 && first <= 4090 ? first + k : -1;
+            uintptr_t e = entries && id >= 0 && id < entryCount ? rp(entries + 16 + 8 * (uintptr_t)id) : 0;
+            int sub = al_int(e, AL.sub);
+            char part[200];
+            if (e) snprintf(part, sizeof part, " %s=%d(sub %d, up %d, down %d, hi %d)", labels[k], id, sub,
+                            al_int(e, AL.up), al_int(e, AL.down), al_byte(e, AL.highlighted));
+            else snprintf(part, sizeof part, " %s=%d(unreadable)", labels[k], id);
+            size_t len = strlen(part);
+            if (used + len < sizeof rows) { memcpy(rows + used, part, len + 1); used += len; }
+        }
+        if (strcmp(rows, lastRows[i])) { LOGD("%s", rows); snprintf(lastRows[i], sizeof lastRows[i], "%s", rows); }
+    }
+}
+#undef ALT_UD
+
 static void read_menu(World *w, uintptr_t on) {
     w->menuRead = 0; w->menuName[0] = 0; w->topScreen[0] = 0; w->mainScreens = w->pauseScreens = -1; w->charSel = 0; w->ncs = 0;
     w->survActive = 0; w->survLevelId = w->survModeState = w->survAllGetBonus = -1;
@@ -1025,6 +1186,7 @@ static void read_menu(World *w, uintptr_t on) {
             if (!rd(arr + 16 + (uintptr_t)i * comp + (O.ps_playable >= 0 ? O.ps_playable : 0), &v[0], 4)) break;
             if (O.ps_palette >= 0) rd(arr + 16 + (uintptr_t)i * comp + O.ps_palette, &v[1], 4);
             w->cs[i].playable = v[0]; w->cs[i].palette = v[1]; w->cs[i].cursor = -1; w->cs[i].haveUser = 0;
+            w->cs[i].altHave = 0;   /* v1.4b: filled by alt_log_changes while character select is open */
             uint8_t b = 0; w->cs[i].altConfirmed = i < altN && rd(alt + 16 + (uintptr_t)i, &b, 1) ? b : -1;
             w->ncs = i + 1;
         }
@@ -1701,6 +1863,7 @@ int state_read(World *w) {
         }
     }
     read_menu(w, on);
+    alt_log_changes(w, on);
     if (w->survActive) survival_dump_bonus_table();
     {   /* m7.2: friendly fire (Options / character select); keep the last value seen when globalState is not readable */
         static int lastFF = -1;

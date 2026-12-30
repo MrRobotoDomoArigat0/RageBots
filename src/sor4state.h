@@ -131,7 +131,7 @@ typedef struct {
     int charSel;                  /* PROVEN character select: currentMenu is CharacterSelection, the top menu screen is
                                      CharacterSelectionScreen, no pause screen, no running stage */
     int ncs;                      /* per player (index = player slot): character select state */
-    struct { int cursor, playable, palette, altConfirmed, haveUser; } cs[8];
+    struct { int cursor, playable, palette, altConfirmed, haveUser; int altHave, altMove, altFirst, altProgress, altFlag[5], altNeed[5]; } cs[8];   /* v1.4b: altHave = alt-move fields read; altMove = moveEntryId, altFirst = first alt row, altNeed -1 = move missing */
                                   /* cursor = PlayerUserData.menuEntryId (index into the roster), playable =
                                      innerPlayableIndex (0 = not confirmed, else roster index + 1), palette = color
                                      (0 = default), altConfirmed = special-moves menu confirmed (-1 unknown) */

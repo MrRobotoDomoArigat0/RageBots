@@ -307,6 +307,41 @@ static int mania_gap(BotBrain *b, const MCtx *m, const World *w, const Chr *me, 
     seq_run(b, now, o); set_mode(b, M_ATTACK, now, NULL); WHY("normal: %s at uid %u", kind == 2 ? "blitz catch" : "spaced blitz", tgt->uid); return 1;
 }
 
+/* v1.4b Normal, PnOpener=Blitz: open the engagement with the spaced blitz more often than mania_gap does.
+ * Same band and safety checks as mania_gap's spaced blitz (alt blitz uses the stage 3 band), but a short
+ * cooldown, and it also fires a little inside the band as long as the target is not point blank.
+ * Point blank (target within 0.7 of the attack range) or a hugging enemy: no blitz, the jab string as before. */
+static int opener_band(const BotBrain *b, float *lo, float *hi) {
+    *lo = 1.05f; *hi = 2.6f;
+    const MSpec *sp = m_spec(b->prof); if (sp && !m_alt(b, MALT_BLITZ)) { *lo = sp->blLo; *hi = sp->blHi; }
+    return 1;
+}
+static int opener_blitz(BotBrain *b, const MCtx *m, const World *w, const Chr *me, const CharProfile *pf, const Chr *tgt, int side, int facing, int shFront,
+                        float adx, float adz, float camLo, float camHi, uint64_t now, PadOut *o) {
+    if (C.botSkill != 1 || b->index < 0 || b->index > 2 || C.botOpener[b->index] != 1) return 0;
+    float range = m->range, lane = m->lane;
+    { float st; int wrong; if (mania_push_plan(b, m, w, me, tgt, camLo, camHi, &st, &wrong, now) && wrong) return 0; }
+    if (!pf->blitz || shFront || state_is_down(tgt->state) || tgt->robotPart || tgt->pos.x <= camLo || tgt->pos.x >= camHi || m->hugger) return 0;
+    if (tgt->state == CS_AIRHIT || tgt->state == CS_AIRLIGHTHIT) return 0;
+    float blLo, blHi; opener_band(b, &blLo, &blHi);
+    float lo = blLo < 0.8f ? blLo : 0.8f;
+    if (adx < range * 0.7f) return 0;                                   /* point blank: jab as before */
+    if (!facing || adz > lane * 0.6f || adx < range * lo || adx > range * blHi) return 0;
+    if (now - b->lastBlitz < 450) return 0;
+    if (m_heavy(tgt) && !state_is_hurt(tgt->state) && tgt->facing == -side) return 0;
+    GO(22, side, 1, { 50, F, 0, 0 }, { 40, 0, 0, 0 }, { 80, F, 0, SB_X }, { 450, 0, 0, 0 });
+    b->lastBlitz = now; b->mLastGU = now; b->nextComboAt = 0;
+    if (pf->blitzThenGrab) b->lastGrabTry = 0;
+    note(b, D_M_GU, "uid %u at dx %.1f dz %.1f (blitz opener)", tgt->uid, side * adx, adz);
+    seq_run(b, now, o); set_mode(b, M_ATTACK, now, NULL); WHY("normal: blitz opener at uid %u", tgt->uid); return 1;
+}
+/* 1 if this bot should stop at blitz range and open with the blitz instead of closing into jab range */
+static int opener_hold(const BotBrain *b, const MCtx *m, const CharProfile *pf, const Chr *tgt) {
+    if (C.botSkill != 1 || b->index < 0 || b->index > 2 || C.botOpener[b->index] != 1 || !pf->blitz || m->hugger) return 0;
+    if (state_is_down(tgt->state) || tgt->state == CS_AIRHIT || tgt->state == CS_AIRLIGHTHIT) return 0;
+    return 1;
+}
+
 /* +: forward special (Axel: Dragon Smash) right after a string on a reeling target; the follow-up string comes next */
 static int mania_smash(BotBrain *b, const CharProfile *pf, const Chr *tgt, int side, int shFront, float lifePct, float banked, uint64_t now, PadOut *o) {
     if ((pf->grabStyle == GS_FLOYD && !m_alt(b, MALT_FWD)) || shFront || tgt->robotPart || state_is_down(tgt->state)) return 0;   /* v1.1 stage 4: Floyd's alternate (Rakushin Cannon) is point blank */
